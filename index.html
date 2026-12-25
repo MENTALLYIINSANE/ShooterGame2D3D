@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="ru">
+
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Тренажёр стрельбы</title>
+    <style>
+        * {
+            box-sizing: border-box
+        }
+
+        body {
+            margin: 0;
+            background: #101722;
+            color: #eef4ff;
+            font: 15px system-ui, Arial;
+            overflow: hidden
+        }
+
+        #game {
+            display: block;
+            width: 100vw;
+            height: 100vh
+        }
+
+        #hud {
+            position: fixed;
+            inset: 0;
+            pointer-events: none
+        }
+
+        .panel {
+            position: absolute;
+            top: 16px;
+            left: 16px;
+            padding: 12px 16px;
+            background: #101722bb;
+            border: 1px solid #ffffff25;
+            border-radius: 10px;
+            line-height: 1.7
+        }
+
+        #help {
+            position: absolute;
+            bottom: 16px;
+            left: 50%;
+            transform: translateX(-50%);
+            padding: 10px 15px;
+            background: #101722cc;
+            border-radius: 9px;
+            text-align: center;
+            white-space: nowrap
+        }
+
+        #crosshair {
+            position: absolute;
+            left: 50%;
+            top: 50%;
+            width: 22px;
+            height: 22px;
+            transform: translate(-50%, -50%)
+        }
+
+        #crosshair:before,
+        #crosshair:after {
+            content: "";
+            position: absolute;
+            background: #fff;
+            box-shadow: 0 0 4px #000
+        }
+
+        #crosshair:before {
+            width: 2px;
+            height: 22px;
+            left: 10px
+        }
+
+        #crosshair:after {
+            height: 2px;
+            width: 22px;
+            top: 10px
+        }
+
+        #message {
+            position: absolute;
+            left: 50%;
+            top: 35%;
+            transform: translate(-50%, -50%);
+            text-align: center;
+            background: #101722e8;
+            border: 1px solid #ffffff35;
+            padding: 24px 30px;
+            border-radius: 14px;
+            pointer-events: auto;
+            min-width: 290px
+        }
+
+        button {
+            border: 0;
+            border-radius: 8px;
+            padding: 10px 18px;
+            background: #55c2ff;
+            color: #081522;
+            font-weight: 700;
+            cursor: pointer;
+            margin-top: 12px
+        }
+
+        .small {
+            opacity: .75;
+            font-size: 13px
+        }
+
+        .hidden {
+            display: none
+        }
+    </style>
+</head>
+
+<body>
+    <canvas id="game"></canvas>
+    <div id="hud">
+        <div class="panel">Очки: <b id="score">0</b><br>Попадания: <b id="hits">0</b><br>Промахи: <b
+                id="misses">0</b><br>Мишени: <b id="left">5</b></div>
+        <div id="crosshair"></div>
+        <div id="help">WASD — движение · мышь — обзор · ЛКМ — выстрел · Esc — освободить мышь</div>
+        <div id="message">
+            <h2>Тренажёр стрельбы</h2>
+            <p>Попадайте по появляющимся мишеням и набирайте очки.</p>
+            <p class="small">Нажмите «Начать», затем кликните по игровому полю.</p><button id="start">Начать
+                игру</button>
+        </div>
+    </div>
+    <script>
+        "use strict";
+        const canvas = document.getElementById('game'), gl = canvas.getContext('webgl2');
+        if (!gl) { document.getElementById('message').innerHTML = '<h2>WebGL 2 не поддерживается</h2>'; throw new Error('WebGL2 unavailable'); }
+        const $ = id => document.getElementById(id);
+        const vs = `#version 300 es
+in vec3 aPosition; uniform mat4 uMVP; void main(){gl_Position=uMVP*vec4(aPosition,1.0);}`;
+        const fs = `#version 300 es
+precision highp float; uniform vec4 uColor; out vec4 outColor; void main(){outColor=uColor;}`;
+        function shader(type, src) { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); return s; }
+        const program = gl.createProgram(); gl.attachShader(program, shader(gl.VERTEX_SHADER, vs)); gl.attachShader(program, shader(gl.FRAGMENT_SHADER, fs)); gl.linkProgram(program);
+        if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program));
+        gl.useProgram(program);
+        const loc = { pos: gl.getAttribLocation(program, 'aPosition'), mvp: gl.getUniformLocation(program, 'uMVP'), color: gl.getUniformLocation(program, 'uColor') };
+        function mesh(data, mode = gl.TRIANGLES) { const vao = gl.createVertexArray(); gl.bindVertexArray(vao); const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(data), gl.STATIC_DRAW); gl.enableVertexAttribArray(loc.pos); gl.vertexAttribPointer(loc.pos, 3, gl.FLOAT, false, 0, 0); return { vao, count: data.length / 3, mode }; }
+        const cube = mesh([
+            -1, -1, -1, 1, -1, -1, 1, 1, -1, -1, -1, -1, 1, 1, -1, -1, 1, -1,
+            -1, -1, 1, 1, -1, 1, 1, 1, 1, -1, -1, 1, 1, 1, 1, -1, 1, 1,
+            -1, -1, -1, -1, 1, -1, -1, 1, 1, -1, -1, -1, -1, 1, 1, -1, -1, 1,
+            1, -1, -1, 1, 1, -1, 1, 1, 1, 1, -1, -1, 1, 1, 1, 1, -1, 1,
+            -1, -1, -1, 1, -1, -1, 1, -1, 1, -1, -1, -1, 1, -1, 1, -1, -1, 1,
+            -1, 1, -1, 1, 1, -1, 1, 1, 1, -1, 1, -1, 1, 1, 1, -1, 1, 1]);
+        function sphere(lat = 14, lon = 20) { let a = []; for (let i = 0; i < lat; i++) { let p1 = Math.PI * i / lat - Math.PI / 2, p2 = Math.PI * (i + 1) / lat - Math.PI / 2; for (let j = 0; j < lon; j++) { let t1 = 2 * Math.PI * j / lon, t2 = 2 * Math.PI * (j + 1) / lon; let v = (p, t) => [Math.cos(p) * Math.cos(t), Math.sin(p), Math.cos(p) * Math.sin(t)]; let A = v(p1, t1), B = v(p2, t1), C = v(p2, t2), D = v(p1, t2); a.push(...A, ...B, ...C, ...A, ...C, ...D); } } return mesh(a); }
+        const ball = sphere();
+        function matMul(a, b) { let o = new Float32Array(16); for (let c = 0; c < 4; c++)for (let r = 0; r < 4; r++)o[c * 4 + r] = a[r] * b[c * 4] + a[4 + r] * b[c * 4 + 1] + a[8 + r] * b[c * 4 + 2] + a[12 + r] * b[c * 4 + 3]; return o; }
+        function perspective(fovy, aspect, near, far) { let f = 1 / Math.tan(fovy / 2), nf = 1 / (near - far); return new Float32Array([f / aspect, 0, 0, 0, 0, f, 0, 0, 0, 0, (far + near) * nf, -1, 0, 0, 2 * far * near * nf, 0]); }
+        function lookAt(eye, center, up) { let z = norm(sub(eye, center)), x = norm(cross(up, z)), y = cross(z, x); return new Float32Array([x[0], y[0], z[0], 0, x[1], y[1], z[1], 0, x[2], y[2], z[2], 0, -dot(x, eye), -dot(y, eye), -dot(z, eye), 1]); }
+        const add = (a, b) => a.map((v, i) => v + b[i]), sub = (a, b) => a.map((v, i) => v - b[i]), scale = (a, s) => a.map(v => v * s);
+        const dot = (a, b) => a.reduce((s, v, i) => s + v * b[i], 0), cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+        const norm = a => scale(a, 1 / (Math.hypot(...a) || 1));
+        function model(pos, s) { let m = new Float32Array(16); m[0] = s[0]; m[5] = s[1]; m[10] = s[2]; m[15] = 1; m[12] = pos[0]; m[13] = pos[1]; m[14] = pos[2]; return m; }
+        function draw(m, meshObj, color, vp) { gl.bindVertexArray(meshObj.vao); gl.uniformMatrix4fv(loc.mvp, false, matMul(vp, m)); gl.uniform4fv(loc.color, color); gl.drawArrays(meshObj.mode, 0, meshObj.count); }
+        let player = [0, 1.65, 7], yaw = 0, pitch = 0, keys = {}, locked = false, playing = false, score = 0, hits = 0, misses = 0, targets = [];
+        const targetCount = 5;
+        function spawn() { targets = []; for (let i = 0; i < targetCount; i++)targets.push({ p: [(Math.random() * 12 - 6), 1.2 + Math.random() * 2.2, -4 - Math.random() * 13], r: .48, alive: true }); }
+        function updateHud() { $('score').textContent = score; $('hits').textContent = hits; $('misses').textContent = misses; $('left').textContent = targets.filter(t => t.alive).length; }
+        function forward() { return [Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch)]; }
+        function shoot() { if (!playing) return; const d = forward(), origin = [...player]; let best = null, bestT = Infinity; for (const t of targets) { if (!t.alive) continue; const oc = sub(origin, t.p), b = dot(oc, d), c = dot(oc, oc) - t.r * t.r, disc = b * b - c; if (disc >= 0) { let q = -b - Math.sqrt(disc); if (q > 0 && q < bestT) { best = t; bestT = q; } } } if (best) { best.alive = false; hits++; score += 10; } else misses++; if (targets.every(t => !t.alive)) { score += 25; spawn(); } updateHud(); }
+        function resize() { let dpr = Math.min(devicePixelRatio || 1, 2), w = Math.floor(innerWidth * dpr), h = Math.floor(innerHeight * dpr); if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; gl.viewport(0, 0, w, h); } }
+        function render() {
+            resize(); gl.enable(gl.DEPTH_TEST); gl.clearColor(.38, .62, .78, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+            const view = lookAt(player, add(player, forward()), [0, 1, 0]), proj = perspective(Math.PI / 3, canvas.width / canvas.height, .1, 100), vp = matMul(proj, view);
+            draw(model([0, -.12, -5], [18, .1, 24]), cube, [.22, .28, .31, 1], vp);
+            draw(model([0, 4, -10], [18, .1, 18]), cube, [.43, .65, .76, 1], vp);
+            draw(model([-9, 2, -10], [.15, 2, 18]), cube, [.28, .34, .38, 1], vp);
+            draw(model([9, 2, -10], [.15, 2, 18]), cube, [.28, .34, .38, 1], vp);
+            for (const t of targets) if (t.alive) { draw(model(t.p, [t.r, t.r, t.r]), ball, [.95, .22, .16, 1], vp); draw(model([t.p[0], t.p[1], t.p[2] + .49], [.09, .09, .09]), ball, [1, .85, .25, 1], vp); }
+            requestAnimationFrame(render);
+        }
+        function start() { score = hits = misses = 0; player = [0, 1.65, 7]; yaw = pitch = 0; spawn(); updateHud(); playing = true; $('message').classList.add('hidden'); canvas.requestPointerLock?.(); }
+        $('start').addEventListener('click', start);
+        canvas.addEventListener('click', () => { if (playing && !locked) canvas.requestPointerLock?.(); else if (playing && locked) shoot(); });
+        document.addEventListener('pointerlockchange', () => { locked = document.pointerLockElement === canvas; });
+        document.addEventListener('mousemove', e => { if (!locked) return; yaw += e.movementX * .0022; pitch -= e.movementY * .0022; pitch = Math.max(-1.35, Math.min(1.35, pitch)); });
+        document.addEventListener('keydown', e => { keys[e.code] = true; if (['Space', 'ArrowUp', 'ArrowDown'].includes(e.code)) e.preventDefault(); });
+        document.addEventListener('keyup', e => keys[e.code] = false);
+        function movement() { if (playing) { let f = [Math.sin(yaw), 0, -Math.cos(yaw)], r = [Math.cos(yaw), 0, Math.sin(yaw)], v = [0, 0, 0]; if (keys.KeyW) v = add(v, f); if (keys.KeyS) v = sub(v, f); if (keys.KeyD) v = add(v, r); if (keys.KeyA) v = sub(v, r); if (Math.hypot(...v) > 0) { v = scale(norm(v), .105); player[0] += v[0]; player[2] += v[2]; } player[0] = Math.max(-7.8, Math.min(7.8, player[0])); player[2] = Math.max(-1, Math.min(9, player[2])); } requestAnimationFrame(movement); }
+        render(); movement();
+    </script>
+</body>
+
+</html>
